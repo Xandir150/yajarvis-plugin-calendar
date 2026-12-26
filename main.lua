@@ -5,6 +5,8 @@ local RETRY_MS = 60 * 1000
 local STEP_MS = 500
 local CHUNK = 32 * 1024
 local DAY = 86400
+local MAX_EXTRA_CALENDARS = 100
+local STORE_KEY = 'calendars'
 
 local MONTHS = { 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа',
   'сентября', 'октября', 'ноября', 'декабря' }
@@ -480,14 +482,52 @@ end
 
 local state = { job = nil, updated = nil, error = nil, tried = false, generation = 0 }
 
-local function sources()
+local function clean_url(value)
+  if type(value) ~= 'string' then return nil end
+  local url = value:gsub('%s', ''):gsub('^[Ww][Ee][Bb][Cc][Aa][Ll][Ss]?://', 'https://')
+  if url == '' then return nil end
+  return url
+end
+
+local function extra_urls()
+  if type(jarvis.store) ~= 'table' then return {} end
+  local ok, saved = pcall(jarvis.store.get, STORE_KEY)
+  if not ok or type(saved) ~= 'table' then return {} end
   local out = {}
+  for _, value in ipairs(saved) do
+    local url = clean_url(value)
+    if url then out[#out + 1] = url end
+  end
+  return out
+end
+
+local function save_extra_urls(list)
+  if type(jarvis.store) ~= 'table' then return false, 'хранилище плагина недоступно' end
+  local ok, err = pcall(jarvis.store.set, STORE_KEY, list)
+  if not ok then return false, tostring(err) end
+  return true
+end
+
+local function url_host(url)
+  local host = url:match('^%a+://([^/]+)') or ''
+  host = host:gsub('^.*@', '')
+  if host == '' then return 'календарь' end
+  return host:sub(1, 60)
+end
+
+local function sources()
+  local out, seen = {}, {}
+  local function add(slot, value)
+    local url = clean_url(value)
+    if not url or seen[url] then return end
+    seen[url] = true
+    out[#out + 1] = { slot = slot, url = url }
+  end
   for i, key in ipairs({ 'url', 'url2', 'url3' }) do
-    local url = jarvis.settings[key]
-    if type(url) == 'string' then
-      url = url:gsub('%s', ''):gsub('^[Ww][Ee][Bb][Cc][Aa][Ll][Ss]?://', 'https://')
-      if url ~= '' then out[#out + 1] = { slot = i, url = url } end
-    end
+    add(i, jarvis.settings[key])
+  end
+  for i, url in ipairs(extra_urls()) do
+    add('extra:' .. i, url)
   end
   return out
 end
@@ -534,7 +574,7 @@ local function update_status()
   elseif state.updated then
     local today = to_home(home_zone(), now_sec()) // DAY
     local n = #occurrences(today, today + 14)
-    local text = 'Подключён. Событий на 2 недели: ' .. n .. '. Обновлён в ' .. hm(state.updated) .. '.'
+    local text = 'Подключено календарей: ' .. #sources() .. '. Событий на 2 недели: ' .. n .. '. Обновлён в ' .. hm(state.updated) .. '.'
     if home_unknown then text = text .. ' Пояс «' .. home_name .. '» незнаком, проверьте время событий.' end
     jarvis.status(text)
   else
@@ -1082,9 +1122,65 @@ local SETUP = 'Вставьте в настройки секретную ссы�
   .. '«Закрытый адрес в формате iCal». Outlook: «Общие календари», «Опубликовать», ссылка ICS. '
   .. 'iCloud: включите «Открытый календарь» и скопируйте ссылку.'
 
+local begin
+
 local function panel(req)
+  local action = type(req) == 'table' and req.action or ''
+  local step = type(req) == 'table' and req.step or ''
+  local value = type(req) == 'table' and req.value or ''
+  if action == 'add-calendar' then
+    if step ~= 'url' then
+      return {
+        message = 'Подключено календарей: ' .. #sources() .. '. Вставьте ссылку iCal на новый календарь — она сохранится в плагине и не будет показываться в списке.',
+        prompt = { step = 'url', type = 'password', label = 'Ссылка iCal на календарь' },
+      }
+    end
+    local url = clean_url(value)
+    if not url or not url:match('^https?://') then
+      return { message = 'Это не ссылка: нужна ссылка, начинающаяся с https:// или webcal://.' }
+    end
+    if #url > 2048 then return { message = 'Слишком длинная ссылка (максимум 2048 символов).' } end
+    local extra = extra_urls()
+    if #extra >= MAX_EXTRA_CALENDARS then
+      return { message = 'Достигнут лимит: не больше ' .. MAX_EXTRA_CALENDARS .. ' добавленных календарей.' }
+    end
+    local all = sources()
+    for _, source in ipairs(all) do
+      if source.url == url then return { message = 'Такой календарь уже подключён.' } end
+    end
+    extra[#extra + 1] = url
+    local ok, err = save_extra_urls(extra)
+    if not ok then return { message = cut('Не удалось сохранить календарь: ' .. tostring(err), 500) } end
+    begin()
+    return { message = 'Календарь добавлен. Теперь подключено календарей: ' .. (#all + 1) .. '. Он загрузится в фоне.' }
+  end
+  if action == 'remove-calendar' then
+    local extra = extra_urls()
+    if #extra == 0 then
+      return { message = 'Добавленных кнопкой календарей нет. «Второй календарь» и «Третий календарь» убираются в настройках плагина.' }
+    end
+    if step ~= 'index' then
+      local options = {}
+      for i, url in ipairs(extra) do
+        options[#options + 1] = { value = tostring(i), label = 'Добавленный календарь ' .. i .. ' · ' .. url_host(url) }
+      end
+      return {
+        message = 'Выберите, какой добавленный календарь удалить:',
+        prompt = { step = 'index', type = 'select', label = 'Календарь для удаления', options = options },
+      }
+    end
+    local index = tonumber(value)
+    if not index or index < 1 or index > #extra or index ~= math.floor(index) then
+      return { message = 'Не удалось выбрать календарь. Попробуйте ещё раз.' }
+    end
+    table.remove(extra, index)
+    local ok, err = save_extra_urls(extra)
+    if not ok then return { message = cut('Не удалось сохранить список: ' .. tostring(err), 500) } end
+    begin()
+    return { message = 'Календарь удалён. Осталось подключено календарей: ' .. #sources() .. '.' }
+  end
   if #sources() == 0 then return { message = SETUP } end
-  if req.action == 'check' then
+  if action == 'check' then
     if state.job then
       pcall(advance, state.job, 1000)
     else
@@ -1092,12 +1188,12 @@ local function panel(req)
     end
     if state.job then return { message = 'Календарь большой, ещё загружаю. Нажмите «Проверить» через минуту.' } end
     if state.error then return { message = cut('Не получилось: ' .. state.error .. '.', 500) } end
-    return { message = cut('Всё работает. ' .. say_next(), 500) }
+    return { message = cut('Всё работает. Подключено календарей: ' .. #sources() .. '. ' .. say_next(), 500) }
   end
   return { message = 'Неизвестное действие.' }
 end
 
-local function begin()
+begin = function()
   state.generation = state.generation + 1
   state.job, state.updated, state.error, state.tried = nil, nil, nil, false
   cals = {}

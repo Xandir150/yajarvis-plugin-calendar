@@ -1,8 +1,8 @@
 {
   "id": "calendar",
   "name": "Календарь",
-  "version": "1.0.0",
-  "description": "«Что у меня сегодня?», «Когда следующая встреча?». Google, Outlook, iCloud и другие календари по ссылке iCal, только чтение.",
+  "version": "1.1.0",
+  "description": "«Что у меня сегодня?», «Когда следующая встреча?». Google, Outlook, iCloud и другие календари по ссылке iCal, только чтение. Календарей может быть много — добавляйте кнопкой в карточке.",
   "author": "Xandir150",
   "homepage": "https://github.com/Xandir150/yajarvis-plugin-calendar",
   "kind": "lua",
@@ -11,7 +11,7 @@
   "category": "productivity",
   "icon": "icon.svg",
   "provides": ["tools", "commands"],
-  "permissions": ["tools", "commands", "network", "timers"],
+  "permissions": ["tools", "commands", "network", "storage", "timers"],
   "network_allow": [
     "calendar.google.com",
     "outlook.live.com",
@@ -35,10 +35,12 @@
       "type": "password",
       "hint": "Секретная ссылка iCal, по ней видны все события. Google (с компьютера): настройки своего календаря → «Интеграция календаря» → «Закрытый адрес в формате iCal». Outlook.com: «Общие календари» → «Опубликовать» → ссылка ICS. iCloud: «Открытый календарь» → «Копировать»."
     },
-    { "key": "url2", "label": "Второй календарь", "type": "password", "section": "Ещё календари" },
-    { "key": "url3", "label": "Третий календарь", "type": "password", "section": "Ещё календари" }
+    { "key": "url2", "label": "Второй календарь", "type": "password", "section": "Ещё календари", "hint": "Старое поле, продолжает работать. Новые календари удобнее добавлять кнопкой «Добавить календарь» в карточке плагина." },
+    { "key": "url3", "label": "Третий календарь", "type": "password", "section": "Ещё календари", "hint": "Старое поле, продолжает работать. Новые календари удобнее добавлять кнопкой «Добавить календарь» в карточке плагина." }
   ],
   "actions": [
-    { "id": "check", "label": "Проверить" }
+    { "id": "check", "label": "Проверить" },
+    { "id": "add-calendar", "label": "Добавить календарь" },
+    { "id": "remove-calendar", "label": "Удалить добавленный календарь" }
   ]
 }
